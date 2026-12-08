@@ -12,10 +12,10 @@ const camera = new THREE.PerspectiveCamera(
     45,
     window.innerWidth / window.innerHeight,
     0.1,
-    2000
+    2500
 );
 
-camera.position.set(0, -440, 600);
+camera.position.set(0, -550, 750);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(window.devicePixelRatio);
@@ -33,19 +33,21 @@ const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.dampingFactor = 0.05;
 controls.enablePan = true;
-controls.minDistance = 200;
-controls.maxDistance = 1200;
+controls.minDistance = 250;
+controls.maxDistance = 1600;
 
-const R = 200;
-const eccentricity = 35;
-const epicycleRadius = 125;
+const R = 250;
+const eccentricity = 45;
+const epicycleRadius = 150;
 
 const earthPosition = new THREE.Vector3(-eccentricity, 0, 0);
 const equantPosition = new THREE.Vector3(eccentricity, 0, 0);
 
 const white = new THREE.LineBasicMaterial({ color: 0xffffff });
 const dimWhite = new THREE.LineBasicMaterial({ color: 0x888888 });
+const yellowLine = new THREE.LineBasicMaterial({ color: 0xffd52a });
 const redTrail = new THREE.LineBasicMaterial({ color: 0xff3030 });
+
 const solidWhite = new THREE.MeshBasicMaterial({ color: 0xffffff });
 const earthBlue = new THREE.MeshBasicMaterial({ color: 0x1769ff });
 const marsRed = new THREE.MeshBasicMaterial({ color: 0xc83232 });
@@ -108,18 +110,28 @@ function updateLine(line, a, b) {
 
 makeCircle(R, white);
 
-makeSphere(7, earthPosition, earthBlue);
-makeLabel("Earth", earthPosition.clone().add(new THREE.Vector3(-12, -20, 0)));
+makeSphere(8, earthPosition, earthBlue);
+makeLabel("Earth", earthPosition.clone().add(new THREE.Vector3(-15, -24, 0)));
 
-makeSphere(4, equantPosition);
-makeLabel("Equant", equantPosition.clone().add(new THREE.Vector3(8, -18, 0)));
+makeSphere(5, equantPosition);
+makeLabel("Equant", equantPosition.clone().add(new THREE.Vector3(10, -22, 0)));
 
-makeLabel("Deferent", new THREE.Vector3(0, R + 12, 0));
+makeLabel("Deferent", new THREE.Vector3(0, R + 15, 0));
 
 makeLine(earthPosition, equantPosition, dimWhite);
 
-const sunOrbitRadius = 150;
-const sunOrbitSpeed = 0.15;
+const marsRate = (2 * Math.PI) / 686.98;
+const sunRate = (2 * Math.PI) / 365.25;
+
+const daysPerSecond = 20;
+const fastForwardSpeed = 10000;
+const historicalDuration = 16 * 365.25;
+
+let fastForward = false;
+let fastForwardStart = 0;
+let nextTrailDay = 0;
+const trailSampleInterval = 5;
+const sunOrbitRadius = 190;
 
 const sunOrbitPoints = [];
 
@@ -134,10 +146,10 @@ for (let i = 0; i <= 256; i++) {
 }
 
 const sunOrbitGeometry = new THREE.BufferGeometry().setFromPoints(sunOrbitPoints);
-const sunOrbitLine = new THREE.Line(sunOrbitGeometry, dimWhite);
+const sunOrbitLine = new THREE.Line(sunOrbitGeometry, yellowLine);
 scene.add(sunOrbitLine);
 
-const sun = makeSphere(13, earthPosition.clone(), sunMaterial);
+const sun = makeSphere(15, earthPosition.clone(), sunMaterial);
 const sunLabel = makeLabel("Sun", earthPosition.clone());
 
 const epicycle = new THREE.Group();
@@ -159,8 +171,8 @@ const epicycleGeometry = new THREE.BufferGeometry().setFromPoints(epicyclePoints
 const epicycleRing = new THREE.Line(epicycleGeometry, white);
 epicycle.add(epicycleRing);
 
-const epicycleCenter = makeSphere(3, new THREE.Vector3(0, 0, 0));
-const mars = makeSphere(8, new THREE.Vector3(0, 0, 0), marsRed);
+const epicycleCenter = makeSphere(4, new THREE.Vector3(0, 0, 0));
+const mars = makeSphere(10, new THREE.Vector3(0, 0, 0), marsRed);
 const marsLabel = makeLabel("Mars", new THREE.Vector3(0, 0, 0));
 
 const radiusLine = makeLine(
@@ -187,7 +199,17 @@ function getDeferentPosition(angle) {
         0
     );
 }
+function getMarsPosition(day) {
+    const theta = marsRate * day;
+    const phi = sunRate * day;
+    const p = getDeferentPosition(theta);
 
+    return new THREE.Vector3(
+        p.x + epicycleRadius * Math.cos(phi),
+        p.y + epicycleRadius * Math.sin(phi),
+        0
+    );
+}
 const trailPoints = [];
 let trailLine = null;
 
@@ -204,11 +226,32 @@ function updateTrail() {
     scene.add(trailLine);
 }
 
-let time = 0;
+let days = 0;
 let frame = 0;
 
-const daysPerRadian = 365 / (Math.PI * 2);
 const dayCounter = document.getElementById("day-counter");
+
+const speedButton = document.createElement("button");
+speedButton.textContent = "Speed Up";
+speedButton.style.position = "absolute";
+speedButton.style.bottom = "55px";
+speedButton.style.left = "25px";
+speedButton.style.padding = "10px 16px";
+speedButton.style.background = "#111";
+speedButton.style.color = "white";
+speedButton.style.border = "1px solid white";
+speedButton.style.fontSize = "14px";
+speedButton.style.cursor = "pointer";
+speedButton.style.zIndex = "10";
+container.appendChild(speedButton);
+
+speedButton.addEventListener("click", () => {
+    if (!fastForward) {
+        fastForward = true;
+        fastForwardStart = days;
+        speedButton.disabled = true;
+    }
+});
 
 const clock = new THREE.Clock();
 
@@ -216,19 +259,34 @@ function animate() {
     requestAnimationFrame(animate);
 
     const delta = Math.min(clock.getDelta(), 0.05);
-    time += delta * 0.35;
 
-    if (dayCounter) {
-        dayCounter.textContent = `Day ${Math.floor(time * daysPerRadian)}`;
+    if (fastForward) {
+        days = Math.min(
+            days + delta * fastForwardSpeed,
+            fastForwardStart + historicalDuration
+        );
+
+        if (days >= fastForwardStart + historicalDuration) {
+            fastForward = false;
+            speedButton.textContent = "Fast-Forwarded 16 years";
+        }
+    } else {
+        days += delta * daysPerSecond;
     }
 
-    const theta = time;
+    if (dayCounter) {
+        dayCounter.textContent = `Day ${Math.floor(days)}`;
+    }
+
+    const theta = marsRate * days;
+    const sunAngle = sunRate * days;
+
     const p = getDeferentPosition(theta);
 
     epicycle.position.copy(p);
     epicycleCenter.position.copy(p);
 
-    const phi = 2.5 * theta;
+    const phi = sunAngle;
 
     const marsPosition = new THREE.Vector3(
         p.x + epicycleRadius * Math.cos(phi),
@@ -239,12 +297,10 @@ function animate() {
     mars.position.copy(marsPosition);
 
     marsLabel.position.copy(
-        marsPosition.clone().add(new THREE.Vector3(10, 10, 0))
+        marsPosition.clone().add(new THREE.Vector3(12, 12, 0))
     );
 
     updateLine(radiusLine, p, marsPosition);
-
-    const sunAngle = time * sunOrbitSpeed;
 
     const sunPosition = new THREE.Vector3(
         earthPosition.x + sunOrbitRadius * Math.cos(sunAngle),
@@ -255,21 +311,18 @@ function animate() {
     sun.position.copy(sunPosition);
 
     sunLabel.position.copy(
-        sunPosition.clone().add(new THREE.Vector3(12, 12, 0))
+        sunPosition.clone().add(new THREE.Vector3(14, 14, 0))
     );
 
-    if (frame % 2 === 0) {
-        trailPoints.push(marsPosition.clone());
-
-        if (trailPoints.length > 1800) {
-            trailPoints.shift();
-        }
-
-        updateTrail();
+    let addedTrailPoints = false;
+    while (nextTrailDay <= days) {
+        trailPoints.push(getMarsPosition(nextTrailDay));
+        nextTrailDay += trailSampleInterval;
+        addedTrailPoints = true;
     }
-
+    if (addedTrailPoints)
+        updateTrail();
     frame++;
-
     controls.update();
     renderer.render(scene, camera);
     labelRenderer.render(scene, camera);
