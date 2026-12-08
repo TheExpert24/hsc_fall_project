@@ -4,6 +4,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DRenderer, CSS2DObject } from "three/addons/renderers/CSS2DRenderer.js";
 
 const container = document.getElementById("scene");
+const infoPanel = document.getElementById("info-panel");
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x000000);
@@ -19,13 +20,14 @@ camera.position.set(0, -550, 750);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(window.devicePixelRatio);
-renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setSize(container.clientWidth, container.clientHeight);
 container.appendChild(renderer.domElement);
 
 const labelRenderer = new CSS2DRenderer();
-labelRenderer.setSize(window.innerWidth, window.innerHeight);
+labelRenderer.setSize(container.clientWidth, container.clientHeight);
 labelRenderer.domElement.style.position = "absolute";
 labelRenderer.domElement.style.top = "0";
+labelRenderer.domElement.style.left = "0";
 labelRenderer.domElement.style.pointerEvents = "none";
 container.appendChild(labelRenderer.domElement);
 
@@ -124,15 +126,14 @@ const marsRate = (2 * Math.PI) / 686.98;
 const sunRate = (2 * Math.PI) / 365.25;
 
 const daysPerSecond = 20;
-const fastForwardSpeed = 10000;
-const historicalDuration = 16 * 365.25;
+const fastForwardSpeed = 100000;
 
 let fastForward = false;
 let fastForwardStart = 0;
-let nextTrailDay = 0;
-const trailSampleInterval = 5;
-const sunOrbitRadius = 190;
+let historicalDuration = 16 * 365.25;
+let selectedYears = 16;
 
+const sunOrbitRadius = 190;
 const sunOrbitPoints = [];
 
 for (let i = 0; i <= 256; i++) {
@@ -199,6 +200,7 @@ function getDeferentPosition(angle) {
         0
     );
 }
+
 function getMarsPosition(day) {
     const theta = marsRate * day;
     const phi = sunRate * day;
@@ -210,8 +212,12 @@ function getMarsPosition(day) {
         0
     );
 }
+
 const trailPoints = [];
 let trailLine = null;
+let nextTrailDay = 0;
+const trailSampleInterval = 5;
+let trailUpdateTimer = 0;
 
 function updateTrail() {
     if (trailLine) {
@@ -227,30 +233,135 @@ function updateTrail() {
 }
 
 let days = 0;
-let frame = 0;
 
-const dayCounter = document.getElementById("day-counter");
+function formatElapsedTime(totalDays) {
+    const years = Math.floor(totalDays / 365.25);
+    const remainingDays = Math.floor(totalDays - years * 365.25);
 
-const speedButton = document.createElement("button");
-speedButton.textContent = "Speed Up";
-speedButton.style.position = "absolute";
-speedButton.style.bottom = "55px";
-speedButton.style.left = "25px";
-speedButton.style.padding = "10px 16px";
-speedButton.style.background = "#111";
-speedButton.style.color = "white";
-speedButton.style.border = "1px solid white";
-speedButton.style.fontSize = "14px";
-speedButton.style.cursor = "pointer";
-speedButton.style.zIndex = "10";
-container.appendChild(speedButton);
+    return `${years} yr, ${remainingDays} days`;
+}
+
+let dayCounter = document.getElementById("day-counter");
+
+if (!dayCounter) {
+    dayCounter = document.createElement("div");
+    dayCounter.id = "day-counter";
+    document.body.appendChild(dayCounter);
+}
+
+Object.assign(dayCounter.style, {
+    position: "fixed",
+    right: "25px",
+    bottom: "22px",
+    left: "auto",
+    top: "auto",
+    color: "white",
+    fontFamily: "Georgia, serif",
+    fontSize: "16px",
+    zIndex: "20",
+    textAlign: "right",
+    pointerEvents: "none"
+});
+
+dayCounter.textContent = "0 yr, 0 days";
+
+const controlsPanel = document.createElement("div");
+
+Object.assign(controlsPanel.style, {
+    marginTop: "28px",
+    paddingTop: "18px",
+    borderTop: "1px solid #444",
+    width: "100%",
+    boxSizing: "border-box"
+});
+
+controlsPanel.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <span id="year-value" style="font-family:Georgia,serif;color:white;font-size:16px">
+            16 years
+        </span>
+    </div>
+
+    <input id="year-slider" type="range" min="1" max="1400" step="1" value="16" style="width:100%;accent-color:#ddd;cursor:pointer">
+
+    <button id="simulate-button" style="display:block;width:100%;padding:5px;margin-top:16px;background:#171717;color:white;border:1px solid #777;font-size:14px;cursor:pointer">
+        Speed up 16 Years
+    </button>
+
+    <div style="display:flex;gap:8px;margin-top:8px">
+        <button id="pause-button" style="flex:1;padding:5px;background:#171717;color:white;border:1px solid #777;font-size:14px;cursor:pointer">
+            Pause
+        </button>
+
+        <button id="reset-button" style="flex:1;padding:5px;background:#171717;color:white;border:1px solid #777;font-size:14px;cursor:pointer">
+            Reset
+        </button>
+    </div>
+`;
+if (infoPanel) {
+    infoPanel.appendChild(controlsPanel);
+} else {
+    document.body.appendChild(controlsPanel);
+}
+
+const yearSlider = controlsPanel.querySelector("#year-slider");
+const yearValue = controlsPanel.querySelector("#year-value");
+const speedButton = controlsPanel.querySelector("#simulate-button");
+const pauseButton = controlsPanel.querySelector("#pause-button");
+const resetButton = controlsPanel.querySelector("#reset-button");
+
+let paused = false;
+
+pauseButton.addEventListener("click", () => {
+    paused = !paused;
+    pauseButton.textContent = paused ? "Play" : "Pause";
+});
+
+resetButton.addEventListener("click", () => {
+    days = 0;
+    fastForward = false;
+    paused = false;
+
+    trailPoints.length = 0;
+    nextTrailDay = 0;
+    trailUpdateTimer = 0;
+
+    if (trailLine) {
+        scene.remove(trailLine);
+        trailLine.geometry.dispose();
+        trailLine = null;
+    }
+
+    pauseButton.textContent = "Pause";
+
+    speedButton.disabled = false;
+    yearSlider.disabled = false;
+
+    speedButton.style.opacity = "1";
+    yearSlider.style.opacity = "1";
+
+    speedButton.textContent = `Speed up ${selectedYears.toLocaleString()} Years`;
+
+    dayCounter.textContent = "0 yr, 0 days";
+});
+yearSlider.addEventListener("input", () => {
+    selectedYears = Number(yearSlider.value);
+    yearValue.textContent = `${selectedYears.toLocaleString()} years`;
+    speedButton.textContent = `Speed up ${selectedYears.toLocaleString()} Years`;
+});
 
 speedButton.addEventListener("click", () => {
-    if (!fastForward) {
-        fastForward = true;
-        fastForwardStart = days;
-        speedButton.disabled = true;
-    }
+    if (fastForward) return;
+
+    historicalDuration = selectedYears * 365.25;
+    fastForwardStart = days;
+    fastForward = true;
+
+    speedButton.disabled = true;
+    yearSlider.disabled = true;
+    speedButton.textContent = "Simulating...";
+    speedButton.style.opacity = "0.6";
+    yearSlider.style.opacity = "0.5";
 });
 
 const clock = new THREE.Clock();
@@ -260,23 +371,22 @@ function animate() {
 
     const delta = Math.min(clock.getDelta(), 0.05);
 
-    if (fastForward) {
-        days = Math.min(
-            days + delta * fastForwardSpeed,
-            fastForwardStart + historicalDuration
-        );
-
-        if (days >= fastForwardStart + historicalDuration) {
-            fastForward = false;
-            speedButton.textContent = "Fast-Forwarded 16 years";
-        }
-    } else {
-        days += delta * daysPerSecond;
+    if (!paused) {
+        if (fastForward) {
+            days = Math.min(days + delta * fastForwardSpeed,fastForwardStart + historicalDuration);
+            if (days >= fastForwardStart + historicalDuration) {
+                fastForward = false;
+                speedButton.disabled = false;
+                yearSlider.disabled = false;
+                speedButton.style.opacity = "1";
+                yearSlider.style.opacity = "1";
+                speedButton.textContent = `Speed up ${selectedYears.toLocaleString()} Years`;
+            }
+        } else 
+            days += delta * daysPerSecond;
     }
 
-    if (dayCounter) {
-        dayCounter.textContent = `Day ${Math.floor(days)}`;
-    }
+    dayCounter.textContent = formatElapsedTime(days);
 
     const theta = marsRate * days;
     const sunAngle = sunRate * days;
@@ -286,11 +396,9 @@ function animate() {
     epicycle.position.copy(p);
     epicycleCenter.position.copy(p);
 
-    const phi = sunAngle;
-
     const marsPosition = new THREE.Vector3(
-        p.x + epicycleRadius * Math.cos(phi),
-        p.y + epicycleRadius * Math.sin(phi),
+        p.x + epicycleRadius * Math.cos(sunAngle),
+        p.y + epicycleRadius * Math.sin(sunAngle),
         0
     );
 
@@ -315,14 +423,20 @@ function animate() {
     );
 
     let addedTrailPoints = false;
+
     while (nextTrailDay <= days) {
         trailPoints.push(getMarsPosition(nextTrailDay));
         nextTrailDay += trailSampleInterval;
         addedTrailPoints = true;
     }
-    if (addedTrailPoints)
+
+    trailUpdateTimer += delta;
+
+    if (addedTrailPoints && trailUpdateTimer >= 0.1) {
         updateTrail();
-    frame++;
+        trailUpdateTimer = 0;
+    }
+
     controls.update();
     renderer.render(scene, camera);
     labelRenderer.render(scene, camera);
@@ -331,9 +445,12 @@ function animate() {
 animate();
 
 window.addEventListener("resize", () => {
-    camera.aspect = window.innerWidth / window.innerHeight;
+    const width = container.clientWidth;
+    const height = container.clientHeight;
+
+    camera.aspect = width / height;
     camera.updateProjectionMatrix();
 
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    labelRenderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setSize(width, height);
+    labelRenderer.setSize(width, height);
 });
